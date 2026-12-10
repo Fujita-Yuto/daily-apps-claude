@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ライツアウト</title>
+<style>
+  :root {
+    --bg: #11151c; --panel: #1b2130; --text: #e8ecf3; --muted: #8b95a8;
+    --on: #ffd34d; --on-glow: rgba(255, 211, 77, .55); --off: #2a3245;
+    --accent: #5ab0ff; --hint: #ff6b8b; --good: #4fd18b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    display: flex; justify-content: center; padding: 16px;
+  }
+  main { width: 100%; max-width: 480px; }
+  h1 { font-size: 1.5rem; margin: 4px 0 2px; letter-spacing: .05em; }
+  .sub { color: var(--muted); font-size: .85rem; margin: 0 0 14px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  select, button {
+    font: inherit; font-size: .9rem; color: var(--text); background: var(--panel);
+    border: 1px solid #333d55; border-radius: 8px; padding: 8px 12px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--accent); color: #0b1220; border-color: var(--accent); font-weight: 600; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .stat { background: var(--panel); border-radius: 10px; padding: 8px; text-align: center; }
+  .stat b { display: block; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: .75rem; }
+  #board {
+    display: grid; gap: 6px; aspect-ratio: 1; width: 100%;
+    background: var(--panel); padding: 10px; border-radius: 14px; touch-action: manipulation;
+  }
+  .cell {
+    border: none; border-radius: 18%; background: var(--off); padding: 0;
+    transition: background .15s, box-shadow .15s, transform .08s; position: relative;
+  }
+  .cell.on { background: var(--on); box-shadow: 0 0 14px var(--on-glow), inset 0 -4px 0 rgba(0,0,0,.15); }
+  .cell:active { transform: scale(.94); }
+  .cell.hint::after {
+    content: ""; position: absolute; inset: 28%; border-radius: 50%;
+    border: 3px solid var(--hint); animation: pulse 1s infinite;
+  }
+  @keyframes pulse { 50% { transform: scale(1.25); opacity: .5; } }
+  #msg { min-height: 1.6em; margin: 12px 0; text-align: center; font-weight: 600; }
+  #msg.win { color: var(--good); font-size: 1.15rem; }
+  details { background: var(--panel); border-radius: 10px; padding: 10px 14px; margin-top: 8px; font-size: .88rem; line-height: 1.7; }
+  summary { cursor: pointer; font-weight: 600; }
+  code { background: #0d1118; padding: 1px 5px; border-radius: 4px; }
+  label.chk { display: flex; gap: 6px; align-items: center; font-size: .85rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>💡 ライツアウト</h1>
+  <p class="sub">押したマスと上下左右のライトが反転します。すべて消せばクリア！</p>
+
+  <div class="controls">
+    <select id="size" aria-label="盤面サイズ">
+      <option value="3">3×3</option>
+      <option value="4">4×4</option>
+      <option value="5" selected>5×5</option>
+      <option value="6">6×6</option>
+      <option value="7">7×7</option>
+    </select>
+    <button class="primary" id="newBtn">新しい問題</button>
+    <button id="undoBtn" disabled>1手戻す</button>
+    <button id="hintBtn">ヒント</button>
+    <label class="chk"><input type="checkbox" id="showAll"> 解をすべて表示</label>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b id="moves">0</b><span>手数</span></div>
+    <div class="stat"><b id="optimal">-</b><span>最短手数</span></div>
+    <div class="stat"><b id="time">0:00</b><span>タイム</span></div>
+  </div>
+
+  <div id="board"></div>
+  <div id="msg"></div>
+
+  <details>
+    <summary>ヒントのしくみ（GF(2) の連立方程式）</summary>
+    <p>
+      各マスを「押す(1)／押さない(0)」の変数 <code>x</code> とみなすと、
+      あるライトの最終状態は「自分と隣のマスを押した回数の合計 mod 2」で決まります。
+      同じマスを2回押すと元に戻るので、足し算は XOR になります。
+    </p>
+    <p>
+      つまり <code>A·x = b (mod 2)</code>（A：どのマスがどのライトに影響するか、b：今点いているライト）
+      を解けば、押すべきマスがわかります。このアプリは XOR だけのガウス消去でこれを解いています。
+    </p>
+    <p>
+      5×5 では A の階数が 23 なので解が 4 通りあり、すべて調べていちばん手数の少ない解をヒントに使います。
+      問題はランダムにマスを押して作るので、必ず解けます。
+    </p>
+  </details>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const boardEl = $("board");
+  let n = 5;
+  let lights = [];      // 0/1 の配列（長さ n*n）
+  let history = [];     // 押したマスの履歴（Undo用）
+  let moves = 0;
+  let startTime = 0, timerId = null, solved = false;
+  let hintCells = new Set();
+
+  // --- 盤面操作 ---
+  function neighbors(i) {
+    const r = Math.floor(i / n), c = i % n;
+    const out = [i];
+    if (r > 0) out.push(i - n);
+    if (r < n - 1) out.push(i + n);
+    if (c > 0) out.push(i - 1);
+    if (c < n - 1) out.push(i + 1);
+    return out;
+  }
+  function toggle(arr, i) { for (const j of neighbors(i)) arr[j] ^= 1; }
+
+  // --- GF(2) ガウス消去 ---
+  // 返り値: { particular: 解の1つ, nullBasis: 零空間の基底 } / 解なしなら null
+  function solveGF2(target) {
+    const N = n * n;
+    // 拡大係数行列（各行は長さ N+1 の配列）
+    const M = [];
+    for (let r = 0; r < N; r++) {
+      const row = new Uint8Array(N + 1);
+      for (const j of neighbors(r)) row[j] = 1; // 対称なので A[r][j] = 1
+      row[N] = target[r];
+      M.push(row);
+    }
+    const pivotCol = [];
+    let rank = 0;
+    for (let col = 0; col < N && rank < N; col++) {
+      let p = -1;
+      for (let r = rank; r < N; r++) if (M[r][col]) { p = r; break; }
+      if (p < 0) continue;
+      [M[rank], M[p]] = [M[p], M[rank]];
+      for (let r = 0; r < N; r++) {
+        if (r !== rank && M[r][col]) {
+          const a = M[r], b = M[rank];
+          for (let k = col; k <= N; k++) a[k] ^= b[k];
+        }
+      }
+      pivotCol.push(col);
+      rank++;
+    }
+    for (let r = rank; r < N; r++) if (M[r][N]) return null; // 矛盾
+    const isPivot = new Uint8Array(N);
+    pivotCol.forEach((c) => (isPivot[c] = 1));
+    const free = [];
+    for (let c = 0; c < N; c++) if (!isPivot[c]) free.push(c);
+
+    const particular = new Uint8Array(N);
+    pivotCol.forEach((c, r) => (particular[c] = M[r][N]));
+
+    const nullBasis = free.map((f) => {
+      const v = new Uint8Array(N);
+      v[f] = 1;
+      pivotCol.forEach((c, r) => (v[c] = M[r][f]));
+      return v;
+    });
+    return { particular, nullBasis, rank };
+  }
+
+  // 解空間を全探索して最小手数の解を返す（自由変数は最大でも数個）
+  function minimalSolution(target) {
+    const res = solveGF2(target);
+    if (!res) return null;
+    const { particular, nullBasis } = res;
+    let best = null, bestCount = Infinity;
+    const k = nullBasis.length;
+    for (let mask = 0; mask < (1 << k); mask++) {
+      const v = Uint8Array.from(particular);
+      for (let b = 0; b < k; b++) if (mask >> b & 1) {
+        const nb = nullBasis[b];
+        for (let i = 0; i < v.length; i++) v[i] ^= nb[i];
+      }
+      const cnt = v.reduce((s, x) => s + x, 0);
+      if (cnt < bestCount) { bestCount = cnt; best = v; }
+    }
+    return { sol: best, count: bestCount };
+  }
+
+  // --- 描画 ---
+  function buildBoard() {
+    boardEl.innerHTML = "";
+    boardEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+    boardEl.style.gridTemplateRows = `repeat(${n}, 1fr)`;
+    for (let i = 0; i < n * n; i++) {
+      const b = document.createElement("button");
+      b.className = "cell";
+      b.setAttribute("aria-label", `${Math.floor(i / n) + 1}行${(i % n) + 1}列`);
+      b.addEventListener("click", () => press(i));
+      boardEl.appendChild(b);
+    }
+  }
+  function render() {
+    const cells = boardEl.children;
+    for (let i = 0; i < cells.length; i++) {
+      cells[i].classList.toggle("on", !!lights[i]);
+      cells[i].classList.toggle("hint", hintCells.has(i));
+    }
+    $("moves").textContent = moves;
+    $("undoBtn").disabled = history.length === 0 || solved;
+  }
+  function updateSolutionView() {
+    hintCells.clear();
+    if ($("showAll").checked && !solved) {
+      const m = minimalSolution(lights);
+      if (m) m.sol.forEach((x, i) => x && hintCells.add(i));
+    }
+  }
+
+  // --- ゲーム進行 ---
+  function newGame() {
+    n = parseInt($("size").value, 10);
+    lights = new Array(n * n).fill(0);
+    // ランダムに押して作るので必ず解ける
+    do {
+      for (let i = 0; i < n * n; i++) if (Math.random() < 0.5) toggle(lights, i);
+    } while (lights.every((x) => x === 0));
+    history = []; moves = 0; solved = false;
+    const m = minimalSolution(lights);
+    $("optimal").textContent = m ? m.count : "-";
+    $("msg").textContent = ""; $("msg").className = "";
+    clearInterval(timerId); startTime = 0; $("time").textContent = "0:00";
+    buildBoard();
+    updateSolutionView();
+    render();
+  }
+  function tick() {
+    const s = Math.floor((Date.now() - startTime) / 1000);
+    $("time").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+  function press(i) {
+    if (solved) return;
+    if (!startTime) { startTime = Date.now(); timerId = setInterval(tick, 250); }
+    toggle(lights, i);
+    history.push(i);
+    moves++;
+    updateSolutionView();
+    if (lights.every((x) => x === 0)) win();
+    render();
+  }
+  function win() {
+    solved = true;
+    clearInterval(timerId); tick();
+    hintCells.clear();
+    const opt = $("optimal").textContent;
+    const msg = $("msg");
+    msg.className = "win";
+    msg.textContent = moves <= Number(opt)
+      ? `🎉 クリア！ 最短手数 ${moves} 手で解きました！`
+      : `🎉 クリア！ ${moves} 手（最短は ${opt} 手）`;
+  }
+  function undo() {
+    if (!history.length || solved) return;
+    toggle(lights, history.pop());
+    moves++; // Undo も1手として数える
+    updateSolutionView();
+    render();
+  }
+  function hint() {
+    if (solved) return;
+    const m = minimalSolution(lights);
+    if (!m) return;
+    const idx = m.sol.findIndex((x) => x === 1);
+    hintCells.clear();
+    if (idx >= 0) hintCells.add(idx);
+    $("msg").className = "";
+    $("msg").textContent = `ここから最短であと ${m.count} 手。光っている丸を押してみよう`;
+    render();
+  }
+
+  $("newBtn").addEventListener("click", newGame);
+  $("size").addEventListener("change", newGame);
+  $("undoBtn").addEventListener("click", undo);
+  $("hintBtn").addEventListener("click", hint);
+  $("showAll").addEventListener("change", () => { updateSolutionView(); render(); });
+
+  newGame();
+})();
+</script>
+</body>
+</html>
