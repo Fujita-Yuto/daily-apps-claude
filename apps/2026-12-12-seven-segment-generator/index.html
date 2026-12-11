@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>7セグメント表示ジェネレーター</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #181d24; --line: #2a323d; --text: #e6e9ee; --muted: #9aa4b2;
+    --accent: #ff3b30; --off: #2a1414;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.6; }
+  main { max-width: 900px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.4rem; margin: 8px 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: .9rem; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  h2 { font-size: 1rem; margin: 0 0 10px; }
+  label { font-size: .85rem; color: var(--muted); }
+  input[type=text] { width: 100%; font-size: 1.2rem; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: #0b0e12; color: var(--text); font-family: ui-monospace, monospace; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 10px; }
+  select, button { font-size: .9rem; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: #232a34; color: var(--text); cursor: pointer; }
+  button:hover { background: #2d3642; }
+  .display { display: flex; flex-wrap: wrap; gap: 4px; padding: 14px; background: #050607; border-radius: 10px;
+    min-height: 90px; justify-content: center; }
+  .display svg { width: 56px; height: 92px; }
+  .seg { transition: fill .15s, filter .15s; }
+  .codebox { position: relative; }
+  pre { margin: 0; background: #0b0e12; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+    overflow-x: auto; font-size: .85rem; white-space: pre; }
+  .copy { position: absolute; top: 6px; right: 6px; font-size: .75rem; }
+  .editor { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+  .editor svg { width: 140px; height: 230px; background: #050607; border-radius: 10px; cursor: pointer; }
+  .editor .seg:hover { stroke: #fff; stroke-width: 1.5; }
+  table { border-collapse: collapse; font-family: ui-monospace, monospace; font-size: .85rem; }
+  td, th { border: 1px solid var(--line); padding: 3px 8px; text-align: center; }
+  th { color: var(--muted); font-weight: normal; }
+  td.on { background: var(--accent); color: #000; font-weight: bold; }
+  .big { font-size: 1.6rem; font-family: ui-monospace, monospace; margin: 6px 0; }
+  .note { color: var(--muted); font-size: .8rem; }
+  .warn { color: #ffcc00; font-size: .8rem; min-height: 1.2em; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chips button { font-size: .8rem; padding: 4px 8px; }
+  @media (max-width: 520px) {
+    .display svg { width: 40px; height: 66px; }
+    .editor svg { width: 110px; height: 180px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>7セグメント表示ジェネレーター</h1>
+  <p class="sub">文字列を7セグLEDで表示し、マイコン用のセグメントパターン（C配列）を生成します。</p>
+
+  <section>
+    <h2>① 表示する文字列</h2>
+    <input type="text" id="text" value="HELLO-12.34" maxlength="24" autocomplete="off" spellcheck="false">
+    <div class="chips" id="presets"></div>
+    <div class="warn" id="warn"></div>
+    <div class="row">
+      <label>色 <select id="color">
+        <option value="#ff3b30">赤</option><option value="#34c759">緑</option>
+        <option value="#0a84ff">青</option><option value="#ffcc00">黄</option><option value="#f5f5f7">白</option>
+      </select></label>
+      <label><input type="checkbox" id="glow" checked> 発光エフェクト</label>
+    </div>
+  </section>
+
+  <section>
+    <div class="display" id="display" aria-label="7セグ表示"></div>
+  </section>
+
+  <section>
+    <h2>② 出力設定</h2>
+    <div class="row">
+      <label>ビット割り当て
+        <select id="order">
+          <option value="dpgfedcba">bit7=dp … bit0=a（一般的）</option>
+          <option value="abcdefgdp">bit7=a … bit0=dp（逆順）</option>
+        </select>
+      </label>
+      <label>極性
+        <select id="polarity">
+          <option value="cc">カソードコモン（1で点灯）</option>
+          <option value="ca">アノードコモン（0で点灯）</option>
+        </select>
+      </label>
+      <label>配列名 <input type="text" id="arrname" value="seg_pattern" style="width:140px;font-size:.9rem;padding:4px 6px"></label>
+    </div>
+    <div class="codebox" style="margin-top:10px">
+      <button class="copy" data-target="code">コピー</button>
+      <pre id="code"></pre>
+    </div>
+  </section>
+
+  <section>
+    <h2>③ セグメントエディタ（クリックで点灯/消灯）</h2>
+    <div class="editor">
+      <div id="editorWrap"></div>
+      <div>
+        <div class="big" id="edHex">0x00</div>
+        <table id="bitTable"></table>
+        <div class="row">
+          <button id="edClear">クリア</button>
+          <button id="edAll">全点灯</button>
+          <button id="edAppend">文字列に追加</button>
+        </div>
+        <p class="note">エディタで作った形は「文字列に追加」で表示と配列の末尾に入ります（文字列欄では <code>?</code> 扱い）。</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>セグメント名の対応</h2>
+    <p class="note" style="margin:0">
+      上=a、右上=b、右下=c、下=d、左下=e、左上=f、中央=g、小数点=dp。<br>
+      カソードコモンはセグメント側をHighにすると点灯、アノードコモンはLowで点灯するため、パターンをビット反転して使います。
+      ダイナミック点灯では、桁選択ピンを順番に切り替えながらこの配列の値をポートに出力します。
+    </p>
+  </section>
+</main>
+
+<script>
+// セグメントのビット: a=0, b=1, c=2, d=3, e=4, f=5, g=6, dp=7
+const SEGS = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+const FONT = {
+  '0': 0x3F, '1': 0x06, '2': 0x5B, '3': 0x4F, '4': 0x66, '5': 0x6D, '6': 0x7D, '7': 0x07,
+  '8': 0x7F, '9': 0x6F, 'A': 0x77, 'B': 0x7C, 'C': 0x39, 'D': 0x5E, 'E': 0x79, 'F': 0x71,
+  'G': 0x3D, 'H': 0x76, 'I': 0x30, 'J': 0x1E, 'K': 0x75, 'L': 0x38, 'M': 0x37, 'N': 0x54,
+  'O': 0x3F, 'P': 0x73, 'Q': 0x67, 'R': 0x50, 'S': 0x6D, 'T': 0x78, 'U': 0x3E, 'V': 0x1C,
+  'W': 0x7E, 'X': 0x76, 'Y': 0x6E, 'Z': 0x5B, '-': 0x40, '_': 0x08, ' ': 0x00, '=': 0x48,
+  '"': 0x22, "'": 0x02, '[': 0x39, ']': 0x0F, '°': 0x63
+};
+// 小文字で形が変わるもの
+const LOWER = { 'b': 0x7C, 'c': 0x58, 'd': 0x5E, 'h': 0x74, 'n': 0x54, 'o': 0x5C, 'r': 0x50, 'u': 0x1C, 'i': 0x10 };
+
+// 7セグのポリゴン（viewBox 0 0 60 100）
+const POLY = {
+  a: '12,6 48,6 43,11 17,11',
+  b: '49,8 54,13 52,46 47,49 44,44 46,14',
+  c: '47,51 52,54 50,87 45,92 42,86 44,56',
+  d: '10,89 41,89 46,94 6,94',
+  e: '9,51 14,56 12,86 6,92 4,87 6,54',
+  f: '11,8 16,14 14,44 9,49 6,46 8,13',
+  g: '11,47 16,45 44,45 48,50 43,55 15,55'
+};
+
+const $ = id => document.getElementById(id);
+let custom = [];   // エディタから追加したパターン
+let editorVal = 0;
+
+// 文字列 → [{ch, code}] に変換（'.' は直前の桁のdpに統合）
+function parse(str) {
+  const out = []; const unknown = new Set();
+  let ci = 0;
+  for (const ch of str) {
+    if (ch === '.' || ch === ',') {
+      if (out.length && !(out[out.length - 1].code & 0x80)) { out[out.length - 1].code |= 0x80; out[out.length - 1].ch += '.'; }
+      else out.push({ ch: '.', code: 0x80 });
+      continue;
+    }
+    if (ch === '?' ) { out.push({ ch: '?', code: custom[ci++] ?? 0x00 }); continue; }
+    let code = LOWER[ch];
+    if (code === undefined) code = FONT[ch.toUpperCase()];
+    if (code === undefined) { unknown.add(ch); code = 0x00; }
+    out.push({ ch, code });
+  }
+  return { digits: out, unknown };
+}
+
+function digitSVG(code, color, glow, editable) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 64 100');
+  const g = document.createElementNS(ns, 'g');
+  g.setAttribute('transform', 'skewX(-6) translate(8 0)');
+  const segs = [...SEGS, 'dp'];
+  segs.forEach((s, i) => {
+    const on = (code >> i) & 1;
+    let el;
+    if (s === 'dp') {
+      el = document.createElementNS(ns, 'circle');
+      el.setAttribute('cx', 56); el.setAttribute('cy', 91); el.setAttribute('r', 4);
+    } else {
+      el = document.createElementNS(ns, 'polygon');
+      el.setAttribute('points', POLY[s]);
+    }
+    el.setAttribute('class', 'seg');
+    el.setAttribute('fill', on ? color : dim(color));
+    if (on && glow) el.style.filter = `drop-shadow(0 0 3px ${color})`;
+    if (editable) { el.dataset.bit = i; el.setAttribute('aria-label', s); }
+    g.appendChild(el);
+  });
+  svg.appendChild(g);
+  return svg;
+}
+
+function dim(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return `rgb(${Math.round(r * .12 + 8)},${Math.round(g * .12 + 8)},${Math.round(b * .12 + 8)})`;
+}
+
+// 出力用にビット順と極性を変換
+function transform(code) {
+  let v = code;
+  if ($('order').value === 'abcdefgdp') {
+    let r = 0; for (let i = 0; i < 8; i++) if ((v >> i) & 1) r |= 1 << (7 - i);
+    v = r;
+  }
+  if ($('polarity').value === 'ca') v = (~v) & 0xFF;
+  return v;
+}
+const hex = v => '0x' + v.toString(16).toUpperCase().padStart(2, '0');
+
+function render() {
+  const color = $('color').value, glow = $('glow').checked;
+  const { digits, unknown } = parse($('text').value);
+  const disp = $('display'); disp.innerHTML = '';
+  digits.forEach(d => disp.appendChild(digitSVG(d.code, color, glow, false)));
+  $('warn').textContent = unknown.size ? `表示できない文字: ${[...unknown].join(' ')}（空白として扱います）` : '';
+
+  let name = $('arrname').value.trim().replace(/[^A-Za-z0-9_]/g, '_') || 'seg_pattern';
+  if (/^[0-9]/.test(name)) name = '_' + name;
+  const lines = digits.map(d => `    ${hex(transform(d.code))},  /* '${d.ch === "'" ? "\\'" : d.ch}' */`);
+  const pol = $('polarity').value === 'ca' ? 'アノードコモン(0で点灯)' : 'カソードコモン(1で点灯)';
+  const ord = $('order').value === 'abcdefgdp' ? 'bit7=a ... bit0=dp' : 'bit7=dp ... bit0=a';
+  $('code').textContent =
+`/* ${pol} / ${ord} */
+#include <stdint.h>
+
+static const uint8_t ${name}[${digits.length}] = {
+${lines.join('\n')}
+};
+#define ${name.toUpperCase()}_LEN ${digits.length}`;
+  renderEditor();
+}
+
+function renderEditor() {
+  const color = $('color').value;
+  const wrap = $('editorWrap'); wrap.innerHTML = '';
+  const svg = digitSVG(editorVal, color, $('glow').checked, true);
+  svg.addEventListener('click', e => {
+    const b = e.target.dataset && e.target.dataset.bit;
+    if (b === undefined) return;
+    editorVal ^= 1 << Number(b);
+    renderEditor();
+  });
+  wrap.appendChild(svg);
+  const out = transform(editorVal);
+  $('edHex').textContent = `${hex(out)}  (0b${out.toString(2).padStart(8, '0')})`;
+  // ビット表（出力のbit7→bit0）
+  const names = $('order').value === 'abcdefgdp'
+    ? ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'] : ['dp', 'g', 'f', 'e', 'd', 'c', 'b', 'a'];
+  let h = '<tr>' + [7,6,5,4,3,2,1,0].map(i => `<th>b${i}</th>`).join('') + '</tr><tr>';
+  h += names.map(n => `<th>${n}</th>`).join('') + '</tr><tr>';
+  h += [7,6,5,4,3,2,1,0].map(i => { const on = (out >> i) & 1; return `<td class="${on ? 'on' : ''}">${on}</td>`; }).join('') + '</tr>';
+  $('bitTable').innerHTML = h;
+}
+
+// プリセット
+const PRESETS = ['HELLO-12.34', '0123456789', 'AbCdEF', 'Err-01', '25.6°C', 'PLAY', 'donE'];
+PRESETS.forEach(p => {
+  const b = document.createElement('button'); b.textContent = p;
+  b.onclick = () => { $('text').value = p; render(); };
+  $('presets').appendChild(b);
+});
+
+['text', 'color', 'glow', 'order', 'polarity', 'arrname'].forEach(id => {
+  $(id).addEventListener('input', render); $(id).addEventListener('change', render);
+});
+$('edClear').onclick = () => { editorVal = 0; renderEditor(); };
+$('edAll').onclick = () => { editorVal = 0xFF; renderEditor(); };
+$('edAppend').onclick = () => {
+  const t = $('text');
+  if ([...t.value].length >= 24) { $('warn').textContent = '文字列が長すぎます（最大24文字）'; return; }
+  const idx = [...t.value].filter(c => c === '?').length;
+  custom[idx] = editorVal;
+  t.value += '?'; render();
+};
+document.querySelectorAll('.copy').forEach(btn => btn.onclick = async () => {
+  const text = $(btn.dataset.target).textContent;
+  try { await navigator.clipboard.writeText(text); btn.textContent = 'コピーしました'; }
+  catch { btn.textContent = 'コピー失敗'; }
+  setTimeout(() => btn.textContent = 'コピー', 1500);
+});
+
+render();
+</script>
+</body>
+</html>
